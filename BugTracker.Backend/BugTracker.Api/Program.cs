@@ -12,8 +12,13 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<BugTrackerDbContext>(options =>
 {
-    // Use MySQL/MariaDB with Pomelo
-    options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString));
+    // Use MySQL with Pomelo and enable transient failure resiliency
+    options.UseMySql(connectionString, new MySqlServerVersion(new Version(8, 0, 36)), 
+        mySqlOptions => mySqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 10,
+            maxRetryDelay: TimeSpan.FromSeconds(5),
+            errorNumbersToAdd: null)
+    );
 });
 
 // 2. Dependency Injection
@@ -48,7 +53,7 @@ if (app.Environment.IsDevelopment())
 // Custom Global Exception Handler
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
-app.UseHttpsRedirection();
+// app.UseHttpsRedirection();
 
 // Use the CORS policy we defined
 app.UseCors("AllowReactApp");
@@ -64,8 +69,25 @@ using (var scope = app.Services.CreateScope())
     try
     {
         var context = services.GetRequiredService<BugTrackerDbContext>();
-        // This will create the database if it doesn't already exist and apply migrations.
-        context.Database.EnsureCreated();
+        
+        // Retry loop to allow MySQL to fully initialize before creating the database
+        int retries = 10;
+        while (retries > 0)
+        {
+            try
+            {
+                // This will create the database if it doesn't already exist and apply migrations.
+                context.Database.EnsureCreated();
+                break; // Success!
+            }
+            catch (Exception)
+            {
+                retries--;
+                if (retries == 0) throw;
+                Console.WriteLine($"Waiting for database to be ready... ({retries} retries left)");
+                Thread.Sleep(5000); // Wait 5 seconds before next attempt
+            }
+        }
 
         // Seed data if the database is empty
         if (!context.Bugs.Any())
