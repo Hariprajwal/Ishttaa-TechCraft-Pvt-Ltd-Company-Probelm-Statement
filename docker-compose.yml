@@ -1,0 +1,43 @@
+services:
+  # MySQL Database Service
+  db:
+    image: mysql:8.0
+    container_name: bugtracker_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: BugTrackerDb
+    ports:
+      - "3306:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+
+  # .NET Backend API Service
+  backend:
+    build:
+      context: ./BugTracker.Backend
+      dockerfile: Dockerfile
+    container_name: bugtracker_api
+    depends_on:
+      - db
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=db;Database=BugTrackerDb;User=root;Password=rootpassword;
+      - ASPNETCORE_ENVIRONMENT=Development
+    ports:
+      - "5000:8080" # Exposed on 5000 externally
+    restart: on-failure
+
+  # React Frontend Service
+  frontend:
+    build:
+      context: ./bug-tracker-ui
+      dockerfile: Dockerfile
+    container_name: bugtracker_ui
+    depends_on:
+      - backend
+    ports:
+      - "3000:80" # Exposed on 3000 externally
+    restart: always
+
+volumes:
+  db_data:
